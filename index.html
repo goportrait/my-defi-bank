@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My DeFi Bank</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; text-align: center; background-color: #f0f2f5; padding: 20px; }
+        .container { max-width: 500px; margin: auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        button { background-color: #4CAF50; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 16px; margin: 5px; }
+        button:hover { background-color: #45a049; }
+        button.withdraw { background-color: #f44336; }
+        button.withdraw:hover { background-color: #d32f2f; }
+        input { padding: 10px; width: 70%; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 5px; }
+        .info { margin: 15px 0; padding: 15px; background: #e8f5e9; border-radius: 8px; text-align: left; }
+        .status { margin-top: 20px; color: #666; font-style: italic; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🏦 My DeFi Bank</h1>
+    <button onclick="connectWallet()">🦊 Connect Wallet</button>
+    
+    <div class="info">
+        <p><b>Account:</b> <span id="userAddress">Not Connected</span></p>
+        <p><b>💰 Wallet Balance:</b> <span id="tokenBalance">0</span> GLD</p>
+        <p><b>🏦 Bank Balance:</b> <span id="bankBalance">0</span> GLD</p>
+    </div>
+
+    <hr>
+    <h3>Deposit (ฝากเงิน)</h3>
+    <input type="number" id="amount" placeholder="Enter amount">
+    <br>
+    <button onclick="deposit()">Deposit</button>
+    <button class="withdraw" onclick="withdraw()">Withdraw</button>
+
+    <p id="status" class="status">Ready...</p>
+</div>
+
+<script>
+    // ======================
+    // 🔴 แก้ไขแค่ 2 บรรทัดนี้ 🔴
+    // ======================
+    const tokenAddress = "0x23d26a35909941Ee2ddd1C0fF39d0528C8fB54c5"; 
+    const bankAddress = "0x694BB504C77854660d5D2718f2Bf70ca8d54ca1A"; 
+    // ======================
+
+    const tokenABI = ["function approve(address spender, uint256 amount) public returns (bool)", "function balanceOf(address account) view returns (uint256)"];
+    const bankABI = ["function deposit(uint256 amount) public", "function withdraw(uint256 amount) public", "function balances(address) view returns (uint256)"];
+
+    let provider, signer, bankContract, tokenContract;
+
+async function connectWallet() {
+        if (!window.ethereum) return alert("Please install MetaMask!");
+        
+        // 1. สร้าง Provider
+        provider = new ethers.providers.Web3Provider(window.ethereum);
+        
+        // 2. 🛑 ส่วนบังคับสลับ Network (Auto-Switch) 🛑
+        const network = await provider.getNetwork();
+        if (network.chainId !== 11155111) { // 11155111 คือ ID ของ Sepolia
+            try {
+                // สั่ง MetaMask ให้สลับไป Sepolia เดี๋ยวนี้!
+                await window.ethereum.request({
+                    method: 'wallet_switchEthereumChain',
+                    params: [{ chainId: '0xaa36a7' }], // รหัส Hex ของ Sepolia
+                });
+                // รีเฟรช Provider อีกรอบเพื่อให้แน่ใจว่าเป็น Network ใหม่แล้ว
+                provider = new ethers.providers.Web3Provider(window.ethereum);
+            } catch (switchError) {
+                // ถ้าสลับไม่ได้ (เช่น user กดยกเลิก)
+                alert("กรุณาสลับ Network เป็น Sepolia เพื่อใช้งาน!");
+                return;
+            }
+        }
+
+        // 3. เชื่อมต่อกระเป๋าตามปกติ
+        await provider.send("eth_requestAccounts", []);
+        signer = provider.getSigner();
+        const address = await signer.getAddress();
+        document.getElementById("userAddress").innerText = address.substring(0,6) + "..." + address.substring(38);
+        
+        // 4. เชื่อมต่อ Contract
+        tokenContract = new ethers.Contract(tokenAddress, tokenABI, signer);
+        bankContract = new ethers.Contract(bankAddress, bankABI, signer);
+        
+        updateData(address);
+        setStatus("Connected! (Sepolia)");
+    }
+
+    async function updateData(address) {
+        const tBal = await tokenContract.balanceOf(address);
+        const bBal = await bankContract.balances(address);
+        document.getElementById("tokenBalance").innerText = ethers.utils.formatUnits(tBal, 18);
+        document.getElementById("bankBalance").innerText = ethers.utils.formatUnits(bBal, 18);
+    }
+
+    async function deposit() {
+        const amt = document.getElementById("amount").value;
+        if (!amt) return alert("Please enter amount");
+        const wei = ethers.utils.parseUnits(amt, 18);
+        
+        try {
+            setStatus("⏳ Approving... (Please Confirm)");
+            const tx1 = await tokenContract.approve(bankAddress, wei);
+            await tx1.wait();
+            
+            setStatus("⏳ Depositing... (Please Confirm)");
+            const tx2 = await bankContract.deposit(wei);
+            await tx2.wait();
+            
+            setStatus("✅ Deposit Success!");
+            updateData(await signer.getAddress());
+        } catch (err) { console.error(err); setStatus("❌ Error: " + err.message); }
+    }
+
+    async function withdraw() {
+        const amt = document.getElementById("amount").value;
+        if (!amt) return alert("Please enter amount");
+        const wei = ethers.utils.parseUnits(amt, 18);
+
+        try {
+            setStatus("⏳ Withdrawing... (Please Confirm)");
+            const tx = await bankContract.withdraw(wei);
+            await tx.wait();
+            
+            setStatus("✅ Withdraw Success!");
+            updateData(await signer.getAddress());
+        } catch (err) { console.error(err); setStatus("❌ Error: " + err.message); }
+    }
+
+    function setStatus(msg) { document.getElementById("status").innerText = msg; }
+</script>
+
+</body>
+</html>
